@@ -442,6 +442,7 @@ def results_text(
     last_ticket_number: int,
     winners: list[tuple[int, int]],
     user_winning_places: list[tuple[int, int]],
+    total_raised: Decimal | None = None,
 ) -> str:
     """Participant-facing results. Shows ticket numbers only, never names."""
     lines = [
@@ -464,9 +465,25 @@ def results_text(
         lines.append("🎉 *Ваш результат:*")
         for place, ticket in user_winning_places:
             lines.append(f"Билет {ticket} занял *{place}* место\\.")
+        lines.append("")
+        lines.append("Спасибо за участие и за вашу поддержку\\!")
     elif winners and tickets:
         lines.append("")
-        lines.append("Ваши номера не вошли в список победителей\\.")
+        lines.append(
+            "К сожалению, ваши номера не вошли в список победителей\\. "
+            "Но мы всё равно хотим сказать вам спасибо\\.🙏"
+        )
+        if total_raised and total_raised > 0:
+            lines.append(
+                f"Благодаря вам благотворительным организациям суммарно ушло "
+                f"*{esc(format_money(total_raised))} BYN*\\! "
+                "Это позволит спасти ещё больше жизней птиц\\!"
+            )
+        else:
+            lines.append(
+                "Благодаря вам благотворительные организации получили поддержку\\. "
+                "Это позволит спасти ещё больше жизней птиц\\!"
+            )
     return "\n".join(lines)
 
 

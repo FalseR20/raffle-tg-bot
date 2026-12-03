@@ -413,6 +413,39 @@ async def test_dispatch_smoke(session_factory, env_settings, monkeypatch):
     await dp.feed_update(bot, _message(100, "1", 60))
     assert any("Победители" in text for _, text, _ in bot.messages)
 
+    # A finished (not archived) raffle is still the current one for admin views:
+    # participants, the participant card and the detailed winners screen.
+    bot.answered.clear()
+    bot.messages.clear()
+    await dp.feed_update(bot, _callback(100, "adm:participants", 1500))
+    assert "Нет текущего розыгрыша" not in bot.answered
+    assert any("завершён" in text for _, text, _ in bot.messages)
+
+    bot.answered.clear()
+    bot.messages.clear()
+    await dp.feed_update(bot, _callback(100, "adm:part:500", 1501))
+    card_text = bot.messages[-1][1]
+    assert "Нет текущего розыгрыша" not in bot.answered
+    assert "Иван" in card_text
+    assert "Победитель" in card_text
+    card_markup = bot.messages[-1][2]["reply_markup"]
+    assert card_markup.inline_keyboard[0][0].url == "https://t.me/u500"
+    assert card_markup.inline_keyboard[-1][0].callback_data == "adm:participants"
+
+    bot.messages.clear()
+    await dp.feed_update(bot, _callback(100, f"adm:winners:{raffle.id}", 1502))
+    winners_text = bot.messages[-1][1]
+    assert "1 место · билет 1" in winners_text
+    assert "@u500" in winners_text
+    assert "Билетов:" in winners_text
+    winners_markup = bot.messages[-1][2]["reply_markup"]
+    assert winners_markup.inline_keyboard[0][0].callback_data == "adm:part:500"
+    assert winners_markup.inline_keyboard[0][1].callback_data == "adm:talk:500"
+
+    bot.messages.clear()
+    await dp.feed_update(bot, _callback(100, "adm:talk:500", 1503))
+    assert any("Сообщение участнику" in text for _, text, _ in bot.messages)
+
     bot.messages.clear()
     await dp.feed_update(bot, _message(500, "/my", 61))
     results = "\n".join(text for _, text, _ in bot.messages)
@@ -425,6 +458,13 @@ async def test_dispatch_smoke(session_factory, env_settings, monkeypatch):
     assert any("Итоги" in text for _, text, _ in bot.messages)
 
     await dp.feed_update(bot, _callback(100, f"adm:raffle_archive_yes:{raffle.id}", 63))
+
+    # After archiving, the finished raffle no longer counts as "current" for admin
+    # lookups; the remaining non-archived raffle (a draft) takes over.
     bot.messages.clear()
-    await dp.feed_update(bot, _message(500, "/my", 64))
+    await dp.feed_update(bot, _callback(100, "adm:participants", 64))
+    assert not any("Победители" in text for _, text, _ in bot.messages)
+
+    bot.messages.clear()
+    await dp.feed_update(bot, _message(500, "/my", 65))
     assert any("Итоги" in text for _, text, _ in bot.messages)

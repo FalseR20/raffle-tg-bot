@@ -21,6 +21,7 @@ from bot.db.repositories import audit as audit_repo
 from bot.db.repositories import participants as participants_repo
 from bot.db.repositories import raffles as raffles_repo
 from bot.db.repositories import users as users_repo
+from bot.db.repositories import winners as winners_repo
 from bot.keyboards.admin import (
     application_card,
     applications_menu,
@@ -516,7 +517,7 @@ async def on_participants(
     if permissions.is_org_rep and not permissions.can_manage_raffles:
         await callback.answer("Нет доступа", show_alert=True)
         return
-    raffle = await raffles_repo.get_current(session)
+    raffle = await raffles_repo.get_latest_non_archived(session)
     if raffle is None:
         await callback.answer("Нет текущего розыгрыша", show_alert=True)
         return
@@ -525,8 +526,9 @@ async def on_participants(
     if not participants:
         await notifications.send_text(bot, callback.message.chat.id, "Участников пока нет\\.")
         return
+    status_suffix = " \\- завершён" if raffle.status.is_finished else ""
     lines = [
-        f"👥 *Участники: {escape_markdown_v2(raffle.title)}*",
+        f"👥 *Участники: {escape_markdown_v2(raffle.title)}{status_suffix}*",
         f"Всего: {await participants_repo.count_for_raffle(session, raffle.id)}",
         f"Билеты: {raffle.last_ticket_number}\n",
     ]
@@ -583,50 +585,61 @@ async def on_participant_search_query(
         await notifications.send_text(bot, message.chat.id, "Участники не найдены\\.")
         return
     lines = ["👥 Найденные участники:", ""]
-    for user in users:
-        direct = await has_direct_chat(bot, user)
+    for found in users:
+        direct = await has_direct_chat(bot, found)
         lines.append(
-            f"{escape_markdown_v2(display_name(user))} · ID {user.id} · "
-            f"{ru.contact_label(user.username, direct=direct)}"
+            f"{escape_markdown_v2(display_name(found))} · ID {found.id} · "
+            f"{ru.contact_label(found.username, direct=direct)}"
         )
     await notifications.send_text(
         bot,
         message.chat.id,
         "\n".join(lines),
-        reply_markup=participants_list([(user.id, display_name(user)) for user in users]),
+        reply_markup=participants_list([(found.id, display_name(found)) for found in users]),
     )
 
 
-@router.callback_query(F.data.regexp(r"^adm:part:\d+$"))
-async def on_participant(
-    callback: CallbackQuery,
+def _winner_place_for(session_entries, user_id: int) -> list[int]:
+    places: list[int] = []
+    for entry in session_entries:
+        if entry.user.id == user_id:
+            places.append(entry.winner.place)
+    return places
+
+
+async def _send_participant(
     bot: Bot,
+    chat_id: int,
     session: AsyncSession,
-    permissions: Permissions,
-    runtime_settings: RuntimeSettings,
-) -> None:
-    if callback.message is None or callback.data is None:
-        return
-    if not permissions.can_manage_raffles:
-        await callback.answer("Нет доступа", show_alert=True)
-        return
-    user_id = int(callback.data.rsplit(":", 1)[1])
-    raffle = await raffles_repo.get_current(session)
-    if raffle is None:
-        await callback.answer("Нет текущего розыгрыша", show_alert=True)
-        return
+    raffle,
+    user_id: int,
+    *,
+    back_callback: str = "adm:participants",
+) -> bool:
+    """Render the participant card for ``raffle``; ``False`` if not found."""
     total = await participants_repo.get(session, raffle.id, user_id)
     applications = await apps_repo.for_user(session, raffle.id, user_id)
     if total is None and not applications:
-        await callback.answer("Участник не найден", show_alert=True)
-        return
-    await callback.answer()
+        return False
     participant = await users_repo.get(session, user_id)
     direct = True
     if participant is not None:
         direct = await has_direct_chat(bot, participant)
     ranges = await apps_repo.confirmed_ranges(session, raffle.id, user_id)
+    winners = await winners_repo.participant_info_for_raffle(session, raffle.id)
+    winning_places = _winner_place_for(winners, user_id)
+
     lines = [f"👤 ID {user_id}"]
+    if participant is not None:
+        lines.append(f"Имя: {escape_markdown_v2(display_name(participant))}")
+        if participant.is_blocked:
+            lines.append("⛔ Бот заблокирован участником")
+        if participant.privacy_accepted_at is None:
+            lines.append("⚠️ Согласие на обработку данных отозвано")
+    if winning_places:
+        places = ", ".join(str(place) for place in winning_places)
+        lines.append(f"🏆 Победитель — место {places}\\.")
+    lines.append(f"Розыгрыш: {escape_markdown_v2(raffle.title)}")
     if participant is not None:
         lines.append(ru.contact_label(participant.username, direct=direct))
     lines.extend(
@@ -645,14 +658,45 @@ async def on_participant(
             f"{escape_markdown_v2(ru.STATUS_LABELS[application.status.value])}"
         )
     if participant is None:
-        keyboard = participant_card()
+        keyboard = participant_card(back_callback=back_callback)
     elif direct:
-        keyboard = participant_card(chat_url=chat_url(participant))
+        keyboard = participant_card(chat_url=chat_url(participant), back_callback=back_callback)
     else:
-        keyboard = participant_card(contact_callback=f"adm:talk:{participant.id}")
+        keyboard = participant_card(
+            contact_callback=f"adm:talk:{participant.id}", back_callback=back_callback
+        )
     await notifications.send_text(
         bot,
-        callback.message.chat.id,
+        chat_id,
         "\n".join(lines),
         reply_markup=keyboard,
     )
+    return True
+
+
+@router.callback_query(F.data.regexp(r"^adm:part:\d+$"))
+async def on_participant(
+    callback: CallbackQuery,
+    bot: Bot,
+    session: AsyncSession,
+    permissions: Permissions,
+    runtime_settings: RuntimeSettings,
+) -> None:
+    if callback.message is None or callback.data is None:
+        return
+    if not permissions.can_manage_raffles:
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    user_id = int(callback.data.rsplit(":", 1)[1])
+    raffle = await raffles_repo.get_current(session) or await raffles_repo.get_latest_non_archived(
+        session
+    )
+    if raffle is None:
+        await callback.answer("Нет текущего розыгрыша", show_alert=True)
+        return
+    await callback.answer()
+    found = await _send_participant(bot, callback.message.chat.id, session, raffle, user_id)
+    if not found:
+        await notifications.send_text(
+            bot, callback.message.chat.id, "Участник не найден в текущем розыгрыше\\."
+        )

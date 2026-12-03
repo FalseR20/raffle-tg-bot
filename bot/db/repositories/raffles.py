@@ -29,6 +29,29 @@ async def get_current(session: AsyncSession) -> Raffle | None:
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
+async def get_latest_non_archived(session: AsyncSession) -> Raffle | None:
+    """Newest raffle that is not archived, for admin screens that span statuses.
+
+    Admin views (participants, winner cards) should stay usable after the draw
+    finishes: a finished raffle is still the one administrators work with until
+    it is archived. Current raffles win over finished ones.
+    """
+    status_order = case(
+        (Raffle.status == RaffleStatus.ACTIVE, 0),
+        (Raffle.status == RaffleStatus.CLOSED, 1),
+        (Raffle.status == RaffleStatus.FINISHED, 2),
+        (Raffle.status == RaffleStatus.SCHEDULED, 3),
+        else_=4,
+    )
+    stmt = (
+        select(Raffle)
+        .where(Raffle.status != RaffleStatus.ARCHIVED)
+        .order_by(status_order, Raffle.created_at.desc())
+        .limit(1)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
 async def latest_results_for_user(session: AsyncSession, user_id: int) -> Raffle | None:
     """Latest finished/archived raffle in which the user participated."""
     stmt = (

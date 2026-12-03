@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from bot.keyboards.admin import participant_card
+from bot.keyboards.admin import participant_card, winners_menu
 from bot.services.users import has_direct_chat
 
 
@@ -13,6 +13,34 @@ def test_participant_card_puts_chat_button_first():
     assert contact.text == "✍️ Написать"
     assert contact.url == "tg://user?id=7617766886"
     assert markup.inline_keyboard[-1][0].callback_data == "adm:participants"
+
+
+def test_participant_card_supports_custom_back_button():
+    markup = participant_card(chat_url="https://t.me/alex", back_callback="adm:winners:7")
+
+    assert markup.inline_keyboard[0][0].url == "https://t.me/alex"
+    assert markup.inline_keyboard[-1][0].callback_data == "adm:winners:7"
+
+
+def test_winners_menu_links_each_winner_to_participant_and_relay():
+    markup = winners_menu(
+        7,
+        winner_contacts=[(1, 500, "u500"), (2, 501, None), (3, 502, "u502")],
+    )
+
+    rows = markup.inline_keyboard
+    assert [button.callback_data for button in rows[0]] == ["adm:part:500", "adm:talk:500"]
+    assert [button.callback_data for button in rows[1]] == ["adm:part:501", "adm:talk:501"]
+    assert [button.callback_data for button in rows[2]] == ["adm:part:502", "adm:talk:502"]
+    assert rows[3][0].callback_data == "adm:winner_add:7"
+    assert rows[-1][0].callback_data == "adm:raffle:7"
+
+
+def test_winners_menu_without_winners_has_actions_only():
+    markup = winners_menu(7)
+
+    callbacks = [row[0].callback_data for row in markup.inline_keyboard]
+    assert callbacks == ["adm:winner_add:7", "adm:winners_reset:7", "adm:raffle:7"]
 
 
 def test_participant_card_prefers_relay_when_direct_chat_is_restricted():

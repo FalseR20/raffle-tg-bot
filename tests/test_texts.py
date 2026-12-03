@@ -187,6 +187,55 @@ def test_contact_label_describes_reachability():
     assert ru.contact_label(None, direct=False) == "Связь: пересылка запрещена"
 
 
+def _results(*, user_winning_places, winners=((1, 3), (2, 5)), total_raised=None):
+    return ru.results_text(
+        raffle_title="Осень 2026",
+        confirmed_amount=Decimal("15"),
+        tickets=3,
+        ranges="1, 2–3",
+        prizes_count=3,
+        last_ticket_number=10,
+        winners=list(winners),
+        user_winning_places=list(user_winning_places),
+        total_raised=total_raised,
+    )
+
+
+def test_results_text_congratulates_winners_with_thanks():
+    text = _results(user_winning_places=[(1, 3)])
+
+    assert "🎉 *Ваш результат:*" in text
+    assert "Билет 3 занял *1* место" in text
+    assert "Спасибо за участие" in text
+    assert "не вошли" not in text
+
+
+def test_results_text_softens_a_loss_with_kindness_and_totals():
+    text = _results(user_winning_places=[], total_raised=Decimal("1250.50"))
+
+    assert "К сожалению, ваши номера не вошли в список победителей" in text
+    assert "Но мы всё равно хотим сказать вам спасибо" in text
+    assert "благотворительным организациям суммарно ушло *1250,5 BYN*" in text
+    assert "спасти ещё больше жизней птиц" in text
+    assert "Ваш результат" not in text
+
+
+def test_results_text_loss_without_known_total_still_thanks():
+    text = _results(user_winning_places=[], total_raised=Decimal("0"))
+
+    assert "К сожалению" in text
+    assert "суммарно ушло" not in text
+    assert "Это позволит спасти ещё больше жизней птиц" in text
+
+
+def test_results_text_loss_not_shown_before_winners_are_recorded():
+    text = _results(user_winning_places=[], winners=())
+
+    assert "Победители ещё не объявлены" in text
+    assert "не вошли" not in text
+    assert "К сожалению" not in text
+
+
 def test_receipt_errors_explain_the_next_step():
     assert "сумму" in ru.receipt_needs_amount_text()
     assert "уже отправлен" in ru.receipt_already_sent_text()

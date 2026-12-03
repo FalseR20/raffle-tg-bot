@@ -576,14 +576,36 @@ def winners_menu(
     *,
     random_enabled: bool = False,
     allow_random: bool = False,
+    winner_contacts: list[tuple[int, int, str | None]] | None = None,
 ) -> InlineKeyboardMarkup:
-    rows = [
+    """Winners screen keyboard.
+
+    ``winner_contacts`` holds ``(place, user_id, username)`` for recorded winners.
+    Each winner gets actions to open the participant card or write through the
+    bot; the participant card itself decides between a direct chat link and the
+    relay based on the participant's privacy settings.
+    """
+    rows: list[list[InlineKeyboardButton]] = []
+    for place, user_id, _username in winner_contacts or []:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"👤 {place} место · участник",
+                    callback_data=f"adm:part:{user_id}",
+                ),
+                InlineKeyboardButton(
+                    text="✉️ Написать",
+                    callback_data=f"adm:talk:{user_id}",
+                ),
+            ]
+        )
+    rows.append(
         [
             InlineKeyboardButton(
                 text="🏅 Записать победителя", callback_data=f"adm:winner_add:{raffle_id}"
             )
         ]
-    ]
+    )
     if random_enabled and allow_random:
         rows.append(
             [
@@ -704,7 +726,10 @@ def audit_actions() -> InlineKeyboardMarkup:
 
 
 def participant_card(
-    *, chat_url: str | None = None, contact_callback: str | None = None
+    *,
+    chat_url: str | None = None,
+    contact_callback: str | None = None,
+    back_callback: str = "adm:participants",
 ) -> InlineKeyboardMarkup:
     """Participant detail: open a direct chat or relay through the bot."""
     rows: list[list[InlineKeyboardButton]] = []
@@ -714,7 +739,7 @@ def participant_card(
         rows.append(
             [InlineKeyboardButton(text="✉️ Написать через бота", callback_data=contact_callback)]
         )
-    rows.append([InlineKeyboardButton(text="⬅️ К участникам", callback_data="adm:participants")])
+    rows.append([InlineKeyboardButton(text="⬅️ К участникам", callback_data=back_callback)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

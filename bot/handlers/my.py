@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.db.enums import ApplicationStatus, RaffleStatus
 from bot.db.models import User
 from bot.db.repositories import applications as apps_repo
+from bot.db.repositories import participants as participants_repo
 from bot.db.repositories import raffles as raffles_repo
 from bot.db.repositories import winners as winners_repo
 from bot.domain.money import format_money
@@ -152,6 +153,7 @@ async def _send_results(
     settings: RuntimeSettings,
 ) -> None:
     amount, tickets, ranges = await applications_service.user_totals(session, raffle.id, user.id)
+    total_raised = await participants_repo.sum_amount(session, raffle.id)
     winners = await winners_repo.list_for_raffle(session, raffle.id)
     all_winners = [(winner.place, winner.ticket_number) for winner in winners]
     user_winners = [
@@ -171,6 +173,7 @@ async def _send_results(
             last_ticket_number=raffle.last_ticket_number,
             winners=all_winners,
             user_winning_places=user_winners,
+            total_raised=total_raised,
         ),
         reply_markup=channel_keyboard(*raffle_channel(raffle, settings)),
     )

@@ -29,6 +29,7 @@ from bot.services.integrity import check_raffle
 from bot.services.permissions import Permissions
 from bot.services.settings import RuntimeSettings
 from bot.services.statistics import build_statistics
+from bot.services.users import display_name, has_direct_chat
 from bot.states import WinnerWizard
 from bot.texts import ru
 from bot.texts.markdown import escape_markdown_v2
@@ -348,15 +349,32 @@ async def _send_winners(
     *,
     random_enabled: bool = False,
 ) -> None:
-    winners = await winners_repo.list_for_raffle(session, raffle.id)
+    entries = await winners_repo.participant_info_for_raffle(session, raffle.id)
     lines = [f"🏆 *Победители: {escape_markdown_v2(raffle.title)}*", ""]
-    if winners:
-        for winner in winners:
-            application = winner.application
+    contacts: list[tuple[int, int, str | None]] = []
+    if entries:
+        lines.append(
+            f"Записано мест: {len(entries)} из {raffle.prizes_count}"
+            f" · билетов в розыгрыше: {raffle.last_ticket_number}"
+        )
+        lines.append("")
+        for entry in entries:
+            user = entry.user
+            application = entry.application
+            direct = await has_direct_chat(bot, user)
+            lines.append(f"*{entry.winner.place} место · билет {entry.winner.ticket_number}*")
+            lines.append(f"👤 {escape_markdown_v2(display_name(user))} · `{user.id}`")
+            lines.append(ru.contact_label(user.username, direct=direct))
             lines.append(
-                f"{winner.place} место · билет {winner.ticket_number} · "
-                f"ID {application.user_id} · заявка `{escape_markdown_v2(application.public_id)}`"
+                f"Билетов: {entry.tickets_issued} · "
+                f"подтверждено: {escape_markdown_v2(ru.format_money(entry.confirmed_amount))} BYN"
             )
+            lines.append(
+                f"Заявка `{escape_markdown_v2(application.public_id)}` · "
+                f"{escape_markdown_v2(application.organization.name)}"
+            )
+            lines.append("")
+            contacts.append((entry.winner.place, user.id, user.username))
     else:
         lines.append("Победители ещё не записаны\\.")
     await notifications.send_text(
@@ -367,6 +385,7 @@ async def _send_winners(
             raffle.id,
             random_enabled=random_enabled,
             allow_random=raffle.status is RaffleStatus.FINISHED,
+            winner_contacts=contacts or None,
         ),
     )
 
